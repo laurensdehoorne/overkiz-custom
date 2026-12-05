@@ -75,6 +75,36 @@ longer need it.
 
 See [`tests/README.md`](tests/README.md).
 
+## Following Home Assistant Core
+
+The `core` branch holds the Overkiz integration exactly as a Home Assistant
+Core release ships it (without `quality_scale.yaml`), one commit per release.
+`main` merges `core`, so Git combines the changes of a new release with the
+changes of this repository and only stops where both touch the same lines.
+
+To see what changed in Core:
+
+- Commits: <https://github.com/home-assistant/core/commits/dev/homeassistant/components/overkiz>
+  (also as an Atom feed: append `.atom`).
+- Merged pull requests:
+  `gh pr list --repo home-assistant/core --state merged --label "integration: overkiz"`.
+
+For each Core release (the first Wednesday of the month), with a Home Assistant
+Core checkout in `../ha-core`:
+
+1. `python3 tools/sync_core.py update 2027.1.0` commits the integration of
+   that release to `core`. It fetches the tag from GitHub when needed and
+   leaves your checkout alone.
+2. On `main`: `git merge core`, and resolve any conflicts.
+3. `python3 tools/sync_core.py translations 2027.1.0` regenerates
+   `translations/en.json` from `strings.json` (needs the `.venv` of the Core
+   checkout).
+4. Raise the minimum pyoverkiz version if Core did, set `version` in
+   `manifest.json` (e.g. `2027.1.0.1`) and `homeassistant` in `hacs.json`, and
+   run the tests.
+
+Use `--core-repo PATH` when the Core checkout is somewhere else.
+
 ## License
 
 Apache License 2.0, as Home Assistant Core. See `LICENSE`.
