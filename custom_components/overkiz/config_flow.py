@@ -65,6 +65,8 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import (
     CONF_API_TYPE,
+    CONF_CLOUD_PASSWORD,
+    CONF_CLOUD_USERNAME,
     CONF_GATEWAY_ID,
     CONF_HUB,
     CONF_REFRESH_TOKEN,
@@ -72,6 +74,12 @@ from .const import (
     DEFAULT_SERVER,
     DOMAIN,
     LOGGER,
+)
+from .local_token import (
+    SERVERS_WITH_LOCAL_TOKENS,
+    NoGatewayError,
+    async_create_local_token,
+    async_validate_cloud_login,
 )
 
 LOCAL_API_DOCS_URL = (
@@ -94,6 +102,7 @@ class OverkizConfigFlow(
     _verify_ssl: bool = True
     _api_type: APIType = APIType.CLOUD
     _user: str | None = None
+    _cloud_user: str | None = None
     _server: str = DEFAULT_SERVER
     _host: str = "gateway-xxxx-xxxx-xxxx.local:8443"
 
@@ -316,6 +325,63 @@ class OverkizConfigFlow(
             errors=errors,
         )
 
+    def _keep_stored_cloud_password(self, user_input: dict[str, Any]) -> None:
+        """Keep the stored Somfy password when the same login is left as is."""
+        if self.source == SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+        elif self.source == SOURCE_RECONFIGURE:
+            entry = self._get_reconfigure_entry()
+        else:
+            return
+
+        if (
+            CONF_CLOUD_PASSWORD not in user_input
+            and CONF_CLOUD_PASSWORD in entry.data
+            and user_input.get(CONF_CLOUD_USERNAME)
+            == entry.data.get(CONF_CLOUD_USERNAME)
+        ):
+            user_input[CONF_CLOUD_PASSWORD] = entry.data[CONF_CLOUD_PASSWORD]
+
+    def _local_login_error(self, user_input: dict[str, Any]) -> str | None:
+        """Return the error for a local form without a usable token or login."""
+        has_user = CONF_CLOUD_USERNAME in user_input
+        has_password = CONF_CLOUD_PASSWORD in user_input
+
+        if has_user != has_password:
+            return "cloud_login_incomplete"
+        if has_user and self._server not in SERVERS_WITH_LOCAL_TOKENS:
+            return "token_renewal_unsupported"
+        if CONF_TOKEN not in user_input and not has_user:
+            return "token_or_login_required"
+        return None
+
+    async def _async_validate_cloud_login(
+        self, user_input: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Check the Somfy login, and create a token through it if none was given."""
+        if CONF_CLOUD_USERNAME not in user_input:
+            return user_input
+
+        if CONF_TOKEN in user_input:
+            await async_validate_cloud_login(
+                self.hass,
+                server=self._server,
+                username=user_input[CONF_CLOUD_USERNAME],
+                password=user_input[CONF_CLOUD_PASSWORD],
+            )
+            return user_input
+
+        _, token = await async_create_local_token(
+            self.hass,
+            server=self._server,
+            username=user_input[CONF_CLOUD_USERNAME],
+            password=user_input[CONF_CLOUD_PASSWORD],
+            host=user_input[CONF_HOST],
+            verify_ssl=user_input[CONF_VERIFY_SSL],
+            gateway_id=self.unique_id,
+        )
+        return {**user_input, CONF_TOKEN: token}
+
     async def async_step_local(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -330,7 +396,36 @@ class OverkizConfigFlow(
             self._host = user_input[CONF_HOST]
             self._verify_ssl = user_input[CONF_VERIFY_SSL]
             user_input[CONF_HUB] = self._server
+            # Drop optional fields left empty, so a cleared login is removed.
+            user_input = {
+                key: value for key, value in user_input.items() if value != ""
+            }
+            self._cloud_user = user_input.get(CONF_CLOUD_USERNAME)
+            self._keep_stored_cloud_password(user_input)
 
+            if error := self._local_login_error(user_input):
+                errors["base"] = error
+            else:
+                try:
+                    user_input = await self._async_validate_cloud_login(user_input)
+                except BadCredentialsError:
+                    errors["base"] = "invalid_cloud_auth"
+                except NoGatewayError:
+                    errors["base"] = "no_gateway"
+                except (
+                    TimeoutError,
+                    ClientError,
+                    ServiceUnavailableError,
+                ) as exception:
+                    errors["base"] = "cannot_connect"
+                    LOGGER.debug(exception)
+                except NoSuchTokenError, NotAuthenticatedError:
+                    errors["base"] = "invalid_auth"
+                except Exception:  # noqa: BLE001
+                    errors["base"] = "unknown"
+                    LOGGER.exception("Unknown error")
+
+        if user_input and not errors:
             try:
                 user_input = await self.async_validate_input(user_input)
             except TooManyRequestsError:
@@ -369,8 +464,13 @@ class OverkizConfigFlow(
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_HOST, default=self._host): str,
-                    probatio.Required(probatio.Secret(CONF_TOKEN)): str,
+                    probatio.Optional(probatio.Secret(CONF_TOKEN)): str,
                     probatio.Required(CONF_VERIFY_SSL, default=self._verify_ssl): bool,
+                    probatio.Optional(
+                        CONF_CLOUD_USERNAME,
+                        description={"suggested_value": self._cloud_user},
+                    ): str,
+                    probatio.Optional(probatio.Secret(CONF_CLOUD_PASSWORD)): str,
                 }
             ),
             description_placeholders=description_placeholders,
@@ -638,6 +738,7 @@ class OverkizConfigFlow(
         if self._api_type == APIType.LOCAL:
             self._host = entry_data[CONF_HOST]
             self._verify_ssl = entry_data[CONF_VERIFY_SSL]
+            self._cloud_user = entry_data.get(CONF_CLOUD_USERNAME)
         # Rexel cloud reauth re-runs the OAuth2 flow; there is no stored username.
         elif self._server != Server.REXEL:
             self._user = entry_data[CONF_USERNAME]

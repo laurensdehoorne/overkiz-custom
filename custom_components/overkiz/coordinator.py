@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any, NoReturn, override
 
@@ -44,18 +44,17 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
     UpdateFailedUnreachable,
 )
-from homeassistant.util import dt as dt_util
 from homeassistant.util.decorator import Registry
 
 from .const import (
     DOMAIN,
     IGNORED_OVERKIZ_DEVICES,
-    LOCAL_AUTH_GRACE_PERIOD,
     LOGGER,
     RATE_LIMIT_RETRY_AFTER,
     UPDATE_INTERVAL,
     UPDATE_INTERVAL_EXECUTION,
 )
+from .local_token import async_local_auth_failed, local_auth_succeeded
 
 if TYPE_CHECKING:
     from . import OverkizDataConfigEntry
@@ -112,7 +111,6 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
         }
         self.areas = self._places_to_area(places) if places else None
         self._default_update_interval = UPDATE_INTERVAL
-        self._local_auth_failed_since: datetime | None = None
         self.reload_requested = False
 
         self.is_stateless = all(
@@ -132,7 +130,7 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
             NotAuthenticatedError,
             OAuth2TokenRequestReauthError,
         ) as exception:
-            self._raise_auth_failed(exception)
+            await self._async_raise_auth_failed(exception)
         except OAuth2TokenRequestError as exception:
             raise UpdateFailed("Failed to refresh OAuth2 token.") from exception
         except TooManyConcurrentRequestsError as exception:
@@ -169,14 +167,14 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
                 await self.client.login()
                 self.devices = await self._get_devices()
             except (BadCredentialsError, NotAuthenticatedError) as exception:
-                self._raise_auth_failed(exception)
+                await self._async_raise_auth_failed(exception)
             except TooManyRequestsError as exception:
                 raise UpdateFailed("Too many requests, try again later.") from exception
 
-            self._local_auth_failed_since = None
+            self._auth_succeeded()
             return self.devices
 
-        self._local_auth_failed_since = None
+        self._auth_succeeded()
         self.reload_requested = False
         for event in events:
             LOGGER.debug(event)
@@ -193,24 +191,25 @@ class OverkizDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Device]]):
 
         return self.devices
 
-    def _raise_auth_failed(self, exception: Exception) -> NoReturn:
+    def _auth_succeeded(self) -> None:
+        """Record that the gateway accepted the Local API token."""
+        if self.client.server_config.api_type == APIType.LOCAL:
+            local_auth_succeeded(self.hass, self.config_entry)
+
+    async def _async_raise_auth_failed(self, exception: Exception) -> NoReturn:
         """Raise the error for a rejected authentication.
 
-        A gateway can reject a valid Local API token for a short while, for
-        example while it restarts. Reauth only starts once the token keeps
-        being rejected for longer than the grace period.
+        A gateway can reject the Local API token for a while, e.g. while it
+        installs a firmware update, or lose it altogether. On the Local API the
+        token is retried for a grace period and then renewed through the cloud
+        when the entry holds a Somfy login; reauth starts only after that.
         """
         if (
             isinstance(exception, NotAuthenticatedError)
             and self.client.server_config.api_type == APIType.LOCAL
+            and await async_local_auth_failed(self.hass, self.config_entry, reload=True)
         ):
-            now = dt_util.utcnow()
-            if self._local_auth_failed_since is None:
-                self._local_auth_failed_since = now
-            if now - self._local_auth_failed_since < LOCAL_AUTH_GRACE_PERIOD:
-                raise UpdateFailed(
-                    "Local API rejected the token, retrying."
-                ) from exception
+            raise UpdateFailed("Local API rejected the token, retrying.") from exception
 
         raise ConfigEntryAuthFailed("Invalid authentication.") from exception
 

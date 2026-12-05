@@ -79,6 +79,7 @@ from .const import (
     UPDATE_INTERVAL_SAUTER_SMART_CONTROL,
 )
 from .coordinator import OverkizDataUpdateCoordinator
+from .local_token import async_local_auth_failed, local_auth_succeeded
 from .services import async_setup_services
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -155,10 +156,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: OverkizDataConfigEntry) 
             scenarios = await client.get_action_groups()
         else:
             scenarios = []
+    except NotAuthenticatedError as exception:
+        # The gateway may reject the Local API token for a while, or have lost
+        # it; retry setup until the token is accepted or renewed.
+        if api_type == APIType.LOCAL and await async_local_auth_failed(
+            hass, entry, reload=False
+        ):
+            raise ConfigEntryNotReady(
+                "Local API rejected the token, retrying"
+            ) from exception
+        raise ConfigEntryAuthFailed("Invalid authentication") from exception
     except (
         BadCredentialsError,
         NoSuchTokenError,
-        NotAuthenticatedError,
         OAuth2TokenRequestReauthError,
     ) as exception:
         raise ConfigEntryAuthFailed("Invalid authentication") from exception
@@ -174,6 +184,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: OverkizDataConfigEntry) 
         raise ConfigEntryNotReady("Server is unavailable") from exception
     except SomfyServiceError as exception:
         raise ConfigEntryNotReady("Somfy service error") from exception
+
+    if api_type == APIType.LOCAL:
+        local_auth_succeeded(hass, entry)
 
     coordinator = OverkizDataUpdateCoordinator(
         hass,

@@ -32,9 +32,9 @@
     "s3transfer"
   ],
   "requirements": [
-    "pyoverkiz[nexity]==2.3.2"
+    "pyoverkiz[nexity]>=2.3.2"
   ],
-  "version": "2026.12.0.1",
+  "version": "2026.12.0.2",
   "zeroconf": [
     {
       "name": "gateway*",

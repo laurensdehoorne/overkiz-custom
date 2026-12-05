@@ -50,8 +50,16 @@ UPDATE_INTERVAL_SAUTER_SMART_CONTROL: Final = timedelta(seconds=25)
 # fetch_events allows 1 call per second, and refresh timing jitters, so leave margin.
 UPDATE_INTERVAL_EXECUTION: Final = timedelta(seconds=2)
 RATE_LIMIT_RETRY_AFTER: Final = timedelta(minutes=1)
-# How long the Local API may keep rejecting the token before reauth starts.
-LOCAL_AUTH_GRACE_PERIOD: Final = timedelta(minutes=5)
+# How long the Local API may keep rejecting the token before it is renewed
+# (or reauth starts), e.g. while the gateway installs a firmware update.
+LOCAL_AUTH_GRACE_PERIOD: Final = timedelta(minutes=15)
+# Least time between two automatic renewals of the Local API token.
+LOCAL_TOKEN_RENEW_INTERVAL: Final = timedelta(hours=1)
+# Label of the Local API tokens this integration creates through the cloud.
+LOCAL_TOKEN_LABEL: Final = "Home Assistant/local"
+# Somfy account used to renew the Local API token through the cloud.
+CONF_CLOUD_USERNAME: Final = "cloud_username"
+CONF_CLOUD_PASSWORD: Final = "cloud_password"
 
 # Default tilt step size (in degrees) used for RTS tilt commands
 TILT_STEP_SIZE: Final = 5
