@@ -18,6 +18,8 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # Uses the brand of the built-in Overkiz integration it overrides.
+          ignore: brands
 
   hassfest:
     name: Hassfest
