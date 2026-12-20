@@ -90,11 +90,15 @@ def export_integration(core_repo: Path, tag: str, target: Path) -> None:
 def update(core_repo: Path, tag: str) -> int:
     """Commit the Overkiz integration of a Core release to the core branch."""
     commit = ensure_tag(core_repo, tag)
-    parent = (
-        git("rev-parse", f"refs/heads/{BRANCH}")
-        if git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{BRANCH}")
-        else None
-    )
+    if not git_ok("rev-parse", "--verify", "--quiet", f"refs/heads/{BRANCH}"):
+        # A first commit without parent would share no history with main, and
+        # ``git merge core`` would then refuse or conflict on every file.
+        print(f"There is no local {BRANCH} branch. Create it at the commit of the")
+        print("Core release that main is based on, then run this again:")
+        print(f"  git branch {BRANCH} <that commit>")
+        print(f"  (or: git branch {BRANCH} origin/{BRANCH})")
+        return 1
+    parent = git("rev-parse", f"refs/heads/{BRANCH}")
 
     with tempfile.TemporaryDirectory() as tmp:
         work_tree = Path(tmp) / "tree"
@@ -110,14 +114,13 @@ def update(core_repo: Path, tag: str) -> int:
         )
         tree = git("write-tree", env=env)
 
-    if parent and git("rev-parse", f"{parent}^{{tree}}") == tree:
+    if git("rev-parse", f"{parent}^{{tree}}") == tree:
         print(f"{BRANCH} already holds the Overkiz integration of {tag}")
         return 0
 
     message = f"Home Assistant Core {tag}\n\nhome-assistant/core@{commit}"
-    parents = ["-p", parent] if parent else []
-    new = git("commit-tree", tree, *parents, "-m", message)
-    git("update-ref", f"refs/heads/{BRANCH}", new, *([parent] if parent else []))
+    new = git("commit-tree", tree, "-p", parent, "-m", message)
+    git("update-ref", f"refs/heads/{BRANCH}", new, parent)
     print(f"{BRANCH} now holds the Overkiz integration of {tag} ({new[:10]})")
     print()
     print("Next, on main:")
