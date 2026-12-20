@@ -58,6 +58,7 @@ jobs:
           fi
 
       - name: Commit the release to core
+        id: core
         if: steps.release.outputs.new == 'true'
         run: |
           git config user.name "github-actions[bot]"
@@ -68,12 +69,19 @@ jobs:
           git -C ../ha-core fetch --quiet --depth 1 --no-tags \
             https://github.com/home-assistant/core.git \
             "refs/tags/${{ steps.release.outputs.tag }}:refs/tags/${{ steps.release.outputs.tag }}"
+          before=$(git rev-parse core)
           python3 tools/sync_core.py update "${{ steps.release.outputs.tag }}"
-          git push origin core
+          # A release without changes to the Overkiz integration adds no commit.
+          if [ "$(git rev-parse core)" = "$before" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git push origin core
+          fi
 
       - name: Merge core into a branch of main
         id: merge
-        if: steps.release.outputs.new == 'true'
+        if: steps.core.outputs.changed == 'true'
         run: |
           tag="${{ steps.release.outputs.tag }}"
           git switch -c "sync/core-$tag"
