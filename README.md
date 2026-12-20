@@ -104,6 +104,11 @@ Actions to create and approve pull requests". Checks do not start on a pull
 request the workflow opens; close and reopen it. Run it at once with
 Actions → Sync Core → Run workflow.
 
+When the pull request is merged, `.github/workflows/release.yml` sees the new
+`version` in `manifest.json` and creates a GitHub release with that tag, which
+HACS offers as an update. It does nothing when a release for that version
+exists. Raise `version` yourself for changes of your own, then merge.
+
 By hand, for each Core release (the first Wednesday of the month), with a Home
 Assistant Core checkout in `../ha-core`:
 
