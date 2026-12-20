@@ -89,8 +89,23 @@ To see what changed in Core:
 - Merged pull requests:
   `gh pr list --repo home-assistant/core --state merged --label "integration: overkiz"`.
 
-For each Core release (the first Wednesday of the month), with a Home Assistant
-Core checkout in `../ha-core`:
+Once, on a clone without a local `core` branch (it must share history with
+`main`): `git fetch origin core && git branch core origin/core`. If `origin` has
+no `core` either, create it at the Core 2026.12.0 commit:
+`git branch core 8018582 && git push origin core`.
+
+The workflow `.github/workflows/sync-core.yml` does the first two steps below
+for you: every Monday it looks for a new Core release, commits it to `core`,
+merges it into a branch `sync/core-<release>` and opens a draft pull request that
+also sets `version` and `homeassistant`. If the merge conflicts, it opens an
+issue instead. You still regenerate the translations, check the pyoverkiz
+version and run the tests. It needs Settings → Actions → General → "Allow GitHub
+Actions to create and approve pull requests". Checks do not start on a pull
+request the workflow opens; close and reopen it. Run it at once with
+Actions → Sync Core → Run workflow.
+
+By hand, for each Core release (the first Wednesday of the month), with a Home
+Assistant Core checkout in `../ha-core`:
 
 1. `python3 tools/sync_core.py update 2027.1.0` commits the integration of
    that release to `core`. It fetches the tag from GitHub when needed and

@@ -1,0 +1,135 @@
+name: Sync Core
+
+# Follows the Overkiz integration of Home Assistant Core: commits a new Core
+# release to the `core` branch, merges it into a branch of `main` and opens a
+# pull request. See "Following Home Assistant Core" in the README.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Core release to sync, e.g. 2027.1.0 (default: the latest)"
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-core
+
+jobs:
+  sync:
+    name: Sync
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Find the Core release
+        id: release
+        run: |
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then
+            tag=$(gh api repos/home-assistant/core/releases/latest -q .tag_name)
+          fi
+          if ! [[ "$tag" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Unexpected Core release: $tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+          git fetch origin core:core
+          if git log core --grep="^Home Assistant Core $tag\$" --format=%H | grep -q .; then
+            echo "core already holds $tag"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          elif gh pr list --head "sync/core-$tag" --state all --json number -q '.[0].number' | grep -q .; then
+            echo "A pull request for $tag exists already"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit the release to core
+        if: steps.release.outputs.new == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # sync_core.py reads the release from a Core repository; the tag is
+          # fetched into an empty one, which keeps the download small.
+          git init --quiet ../ha-core
+          git -C ../ha-core fetch --quiet --depth 1 --no-tags \
+            https://github.com/home-assistant/core.git \
+            "refs/tags/${{ steps.release.outputs.tag }}:refs/tags/${{ steps.release.outputs.tag }}"
+          python3 tools/sync_core.py update "${{ steps.release.outputs.tag }}"
+          git push origin core
+
+      - name: Merge core into a branch of main
+        id: merge
+        if: steps.release.outputs.new == 'true'
+        run: |
+          tag="${{ steps.release.outputs.tag }}"
+          git switch -c "sync/core-$tag"
+          if ! git merge --no-edit core; then
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+
+          python3 - "$tag" <<'EOF'
+          import json
+          import sys
+          from pathlib import Path
+
+          tag = sys.argv[1]
+          manifest = Path("custom_components/overkiz/manifest.json")
+          data = json.loads(manifest.read_text(encoding="utf-8"))
+          data["version"] = f"{tag}.1"
+          manifest.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+          hacs = Path("hacs.json")
+          data = json.loads(hacs.read_text(encoding="utf-8"))
+          data["homeassistant"] = tag
+          hacs.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          EOF
+
+          git commit --all --message "Set the version to $tag.1"
+          git push origin "sync/core-$tag"
+
+      - name: Open the pull request
+        if: steps.merge.outputs.conflict == 'false'
+        run: |
+          tag="${{ steps.release.outputs.tag }}"
+          gh pr create --draft --base main --head "sync/core-$tag" \
+            --title "Home Assistant Core $tag" \
+            --body "Merges the Overkiz integration of Home Assistant Core $tag (\`core\` branch) into \`main\`, and sets \`version\` in \`manifest.json\` and \`homeassistant\` in \`hacs.json\`.
+
+          Still to do by hand:
+          - Run \`python3 tools/sync_core.py translations $tag\` and commit \`translations/en.json\`.
+          - Raise the minimum pyoverkiz version in \`manifest.json\` if Core did.
+          - Run the tests (see \`tests/README.md\`).
+
+          Workflows do not start on a pull request this workflow opens: close and reopen it to run the checks."
+
+      - name: Report a merge conflict
+        if: steps.merge.outputs.conflict == 'true'
+        run: |
+          tag="${{ steps.release.outputs.tag }}"
+          gh issue create \
+            --title "Merge Home Assistant Core $tag by hand" \
+            --body "\`core\` now holds the Overkiz integration of Home Assistant Core $tag, but merging it into \`main\` conflicts with the changes of this repository. Merge by hand:
+
+          \`\`\`
+          git switch main && git pull
+          git merge origin/core
+          \`\`\`
+
+          Then follow the steps under \"Following Home Assistant Core\" in the README."
