@@ -89,7 +89,9 @@ To see what changed in Core:
 - Merged pull requests:
   `gh pr list --repo home-assistant/core --state merged --label "integration: overkiz"`.
 
-Once, if the `core` branch is missing (it must share history with `main`):
+Once, on a clone without a local `core` branch (it must share history with
+`main`): `git fetch origin core && git branch core origin/core`. If `origin` has
+no `core` either, create it at the Core 2026.12.0 commit:
 `git branch core 8018582 && git push origin core`.
 
 For each Core release (the first Wednesday of the month), with a Home Assistant
