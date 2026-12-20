@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Core release to sync, e.g. 2027.1.0 (default: the latest)
+        description: "Core release to sync, e.g. 2027.1.0 (default: the latest)"
         required: false
 
 permissions:
